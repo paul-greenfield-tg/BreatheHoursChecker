@@ -11,3 +11,5 @@ release/
 # Test and tooling output
 TestResults/
 playwright-report/
+artifacts/
+innosetup-compiler.exe

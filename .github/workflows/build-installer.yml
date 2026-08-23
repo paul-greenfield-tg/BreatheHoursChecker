@@ -1,0 +1,41 @@
+name: Build Windows installer
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 45
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: >-
+          winget install --id JRSoftware.InnoSetup -e --source winget
+          --version 6.7.3
+          --scope user --silent --accept-package-agreements
+          --accept-source-agreements --disable-interactivity
+
+      - name: Build installer
+        shell: pwsh
+        run: .\build-installer.ps1
+
+      - name: Upload unsigned installer
+        uses: actions/upload-artifact@v7
+        with:
+          name: unsigned-windows-installer
+          path: artifacts/installer/BreatheHoursChecker-Setup-*.exe
+          archive: false
+          if-no-files-found: error
