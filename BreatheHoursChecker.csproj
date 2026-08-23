@@ -6,27 +6,12 @@
     <Nullable>enable</Nullable>
     <UseWindowsForms>true</UseWindowsForms>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Version>1.0.0</Version>
+    <Version>1.1.0</Version>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="CredentialManagement" Version="1.0.2" />
     <PackageReference Include="Microsoft.Playwright" Version="1.60.0" />
   </ItemGroup>
-
-  <!--
-    Microsoft.Playwright ships its driver with the NuGet package, but not a
-    browser. Put the matching Chromium build beside the published application
-    so a copied release folder also works on a clean computer.
-  -->
-  <Target
-    Name="InstallPublishedPlaywrightChromium"
-    AfterTargets="Publish"
-    Condition="'$(SkipPlaywrightBrowserInstall)' != 'true'">
-    <Message Importance="high" Text="Installing Chromium into $(PublishDir)pw-browsers..." />
-    <Exec
-      Command="pwsh -NoProfile -File &quot;$(PublishDir)playwright.ps1&quot; install chromium"
-      EnvironmentVariables="PLAYWRIGHT_BROWSERS_PATH=$(PublishDir)pw-browsers;PLAYWRIGHT_SKIP_BROWSER_GC=1" />
-  </Target>
 
 </Project>

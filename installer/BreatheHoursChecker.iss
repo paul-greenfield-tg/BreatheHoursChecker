@@ -5,14 +5,8 @@
 #ifndef AppVersion
   #define AppVersion "1.0.0"
 #endif
-#ifndef PlaywrightVersion
-  #define PlaywrightVersion "1.60.0"
-#endif
 #ifndef SourceDir
   #define SourceDir "..\artifacts\publish"
-#endif
-#ifndef BrowserDir
-  #define BrowserDir "..\artifacts\chromium"
 #endif
 
 [Setup]
@@ -41,20 +35,11 @@ VersionInfoVersion={#AppVersion}
 VersionInfoCompany={#AppPublisher}
 VersionInfoDescription={#AppName} installer
 
-[Types]
-Name: "full"; Description: "Full installation"
-Name: "compact"; Description: "Application only"
-Name: "custom"; Description: "Custom installation"; Flags: iscustom
-
-[Components]
-Name: "chromium"; Description: "Playwright Chromium browser (required unless the matching version is already installed)"; Types: full
-
 [Tasks]
 Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription: "Additional shortcuts:"; Flags: unchecked
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "{#BrowserDir}\*"; DestDir: "{app}\pw-browsers"; Flags: ignoreversion recursesubdirs createallsubdirs; Components: chromium
 
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\BreatheHoursChecker.exe"
@@ -62,31 +47,3 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\BreatheHoursChecker.exe"; Tas
 
 [Run]
 Filename: "{app}\BreatheHoursChecker.exe"; Description: "Launch {#AppName}"; Flags: nowait postinstall skipifsilent
-
-[Code]
-var
-  ChromiumSelectionInitialized: Boolean;
-
-function MatchingChromiumIsInstalled: Boolean;
-var
-  InstalledVersion: AnsiString;
-begin
-  Result :=
-    LoadStringFromFile(
-      ExpandConstant('{app}\pw-browsers\breathe-playwright-version.txt'),
-      InstalledVersion) and
-    (Trim(InstalledVersion) = '{#PlaywrightVersion}');
-end;
-
-procedure CurPageChanged(CurPageID: Integer);
-begin
-  if (CurPageID = wpSelectComponents) and not ChromiumSelectionInitialized then
-  begin
-    ChromiumSelectionInitialized := True;
-
-    if MatchingChromiumIsInstalled then
-      WizardSelectComponents('')
-    else
-      WizardSelectComponents('chromium');
-  end;
-end;

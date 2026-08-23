@@ -8,19 +8,14 @@ $projectRoot = $PSScriptRoot
 $projectPath = Join-Path $projectRoot "BreatheHoursChecker.csproj"
 $artifactsPath = Join-Path $projectRoot "artifacts"
 $publishPath = Join-Path $artifactsPath "publish"
-$browserPath = Join-Path $artifactsPath "chromium"
 $installerOutputPath = Join-Path $artifactsPath "installer"
 $installerScript = Join-Path $projectRoot "installer\BreatheHoursChecker.iss"
 
 [xml]$project = Get-Content -LiteralPath $projectPath
 $appVersion = [string]$project.Project.PropertyGroup.Version
-$playwrightPackage = $project.Project.ItemGroup.PackageReference |
-    Where-Object { $_.Include -eq "Microsoft.Playwright" } |
-    Select-Object -First 1
-$playwrightVersion = [string]$playwrightPackage.Version
 
-if ([string]::IsNullOrWhiteSpace($appVersion) -or [string]::IsNullOrWhiteSpace($playwrightVersion)) {
-    throw "Could not read the app or Playwright version from BreatheHoursChecker.csproj."
+if ([string]::IsNullOrWhiteSpace($appVersion)) {
+    throw "Could not read the app version from BreatheHoursChecker.csproj."
 }
 
 $resolvedRoot = [IO.Path]::GetFullPath($projectRoot).TrimEnd('\') + '\'
@@ -33,45 +28,18 @@ if (Test-Path -LiteralPath $artifactsPath) {
     Remove-Item -LiteralPath $artifactsPath -Recurse -Force
 }
 
-New-Item -ItemType Directory -Path $publishPath, $browserPath, $installerOutputPath -Force | Out-Null
+New-Item -ItemType Directory -Path $publishPath, $installerOutputPath -Force | Out-Null
 
 dotnet publish $projectPath `
     --configuration $Configuration `
     --runtime win-x64 `
     --self-contained true `
     -p:PublishSingleFile=false `
-    -p:SkipPlaywrightBrowserInstall=true `
     --output $publishPath
 
 if ($LASTEXITCODE -ne 0) {
     throw "The self-contained application publish failed."
 }
-
-$previousBrowserPath = $env:PLAYWRIGHT_BROWSERS_PATH
-$previousBrowserGc = $env:PLAYWRIGHT_SKIP_BROWSER_GC
-try {
-    $env:PLAYWRIGHT_BROWSERS_PATH = $browserPath
-    $env:PLAYWRIGHT_SKIP_BROWSER_GC = "1"
-    & pwsh -NoProfile -File (Join-Path $publishPath "playwright.ps1") install chromium
-
-    if ($LASTEXITCODE -ne 0) {
-        throw "The Playwright Chromium download failed."
-    }
-}
-finally {
-    $env:PLAYWRIGHT_BROWSERS_PATH = $previousBrowserPath
-    $env:PLAYWRIGHT_SKIP_BROWSER_GC = $previousBrowserGc
-}
-
-[IO.File]::WriteAllText(
-    (Join-Path $browserPath "breathe-playwright-version.txt"),
-    $playwrightVersion)
-
-# Playwright installs these helper tools for optional video recording and
-# dependency diagnostics. This application uses neither feature.
-Get-ChildItem -LiteralPath $browserPath -Directory -Force |
-    Where-Object { $_.Name -like "ffmpeg-*" -or $_.Name -like "winldd-*" -or $_.Name -eq ".links" } |
-    Remove-Item -Recurse -Force
 
 $innoCompilerCommand = Get-Command "iscc.exe" -ErrorAction SilentlyContinue
 $innoCompilerPath = if ($innoCompilerCommand) { $innoCompilerCommand.Source } else { $null }
@@ -93,9 +61,7 @@ if (-not $innoCompilerPath) {
 
 & $innoCompilerPath `
     "/DAppVersion=$appVersion" `
-    "/DPlaywrightVersion=$playwrightVersion" `
     "/DSourceDir=$publishPath" `
-    "/DBrowserDir=$browserPath" `
     $installerScript
 
 if ($LASTEXITCODE -ne 0) {

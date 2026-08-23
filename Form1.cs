@@ -338,15 +338,11 @@ public partial class Form1 : Form
     {
         var shifts = new List<TimesheetShift>();
 
-        Log("Starting Playwright...");
+        Log("Starting Microsoft Edge...");
 
         using var playwright = await Playwright.CreateAsync();
 
-        await using var browser = await playwright.Chromium.LaunchAsync(new BrowserTypeLaunchOptions
-        {
-            Headless = chkHeadless.Checked,
-            SlowMo = chkHeadless.Checked ? 0 : 100
-        });
+        await using var browser = await LaunchEdgeAsync(playwright, chkHeadless.Checked);
 
         var context = await browser.NewContextAsync(new BrowserNewContextOptions
         {
@@ -377,14 +373,14 @@ public partial class Form1 : Form
 
         await emailInput.ClickAsync();
         await emailInput.FillAsync("");
-        await emailInput.TypeAsync(email, new LocatorTypeOptions
+        await emailInput.PressSequentiallyAsync(email, new LocatorPressSequentiallyOptions
         {
             Delay = 30
         });
 
         await passwordInput.ClickAsync();
         await passwordInput.FillAsync("");
-        await passwordInput.TypeAsync(password, new LocatorTypeOptions
+        await passwordInput.PressSequentiallyAsync(password, new LocatorPressSequentiallyOptions
         {
             Delay = 30
         });
@@ -915,6 +911,26 @@ public partial class Form1 : Form
                 shift.End.ToString(@"hh\:mm"),
                 shift.Status
             );
+        }
+    }
+
+    private static async Task<IBrowser> LaunchEdgeAsync(IPlaywright playwright, bool headless)
+    {
+        try
+        {
+            return await playwright.Chromium.LaunchAsync(new BrowserTypeLaunchOptions
+            {
+                Channel = "msedge",
+                Headless = headless,
+                SlowMo = headless ? 0 : 100
+            });
+        }
+        catch (PlaywrightException ex)
+        {
+            throw new InvalidOperationException(
+                "Microsoft Edge could not be started. Make sure the current stable version of Edge " +
+                "is installed and that your workplace browser policy allows automated browser control.",
+                ex);
         }
     }
 

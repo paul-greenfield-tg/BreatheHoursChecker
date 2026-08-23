@@ -17,9 +17,10 @@ The application processes:
 
 ## Network use
 
-When the user starts an hours check, the application uses Playwright Chromium
-to connect to Breathe HR at `hr.breathehr.com` and `rota.breathehr.com`. The
-email address and password are sent to Breathe HR solely to perform the login.
+When the user starts an hours check, the application uses Playwright with the
+locally installed stable Microsoft Edge browser to connect to Breathe HR at
+`hr.breathehr.com` and `rota.breathehr.com`. The email address and password are
+sent to Breathe HR solely to perform the login.
 Breathe's pages may load their own supporting resources in the same way as when
 they are opened in a normal web browser.
 

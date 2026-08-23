@@ -25,8 +25,8 @@ See the full [privacy policy](PRIVACY.md).
 
 Download `BreatheHoursChecker-Setup-<version>.exe` from the project's GitHub
 Releases page. The installer is self-contained and does not require a separate
-.NET installation. It offers the matching Playwright Chromium browser as a
-component and preselects it when that version is not already installed.
+.NET installation. It uses the stable Microsoft Edge browser already included
+with supported Windows installations, so it does not bundle another browser.
 
 Until the code-signing application is approved, Windows may display an unknown
 publisher or SmartScreen warning. The status is documented in the
@@ -37,9 +37,10 @@ publisher or SmartScreen warning. The status is documented in the
 Requirements:
 
 - Windows x64
+- Microsoft Edge (stable channel)
 - .NET 10 SDK
 - Inno Setup 6
-- Internet access for the initial NuGet restore and Playwright browser download
+- Internet access for the initial NuGet restore
 
 Build the application:
 
