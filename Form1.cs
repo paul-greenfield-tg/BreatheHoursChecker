@@ -1,4 +1,6 @@
+using CredentialManagement;
 using Microsoft.Playwright;
+using System.Diagnostics;
 using System.Globalization;
 using System.Text.RegularExpressions;
 using System.Text.Json;
@@ -9,6 +11,7 @@ public partial class Form1 : Form
 {
     private const string LoginUrl = "https://hr.breathehr.com/login";
     private const string TimesheetUrl = "https://rota.breathehr.com/app/employee-dashboard/my-timesheet";
+    private const string CredentialTarget = "BreatheHoursChecker.BreatheHR";
     private static readonly TimeSpan AssumedPendingDay = TimeSpan.FromHours(7.5);
     private static readonly TimeSpan LunchBreak = TimeSpan.FromMinutes(30);
 
@@ -17,6 +20,7 @@ public partial class Form1 : Form
     private Button btnCheck = null!;
     private TextBox txtOutput = null!;
     private CheckBox chkHeadless = null!;
+    private CheckBox chkRememberPassword = null!;
     private DataGridView gridShifts = null!;
     private DateTimePicker timeTodayStart = null!;
     private Label lblSuggestedEnd = null!;
@@ -57,19 +61,20 @@ public partial class Form1 : Form
             Dock = DockStyle.Fill,
             Padding = new Padding(16),
             ColumnCount = 1,
-            RowCount = 4
+            RowCount = 5
         };
         mainLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         mainLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 42F));
         mainLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         mainLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 58F));
+        mainLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
         var loginLayout = new TableLayoutPanel
         {
             Dock = DockStyle.Top,
             AutoSize = true,
             ColumnCount = 3,
-            RowCount = 4,
+            RowCount = 5,
             Margin = new Padding(0, 0, 0, 12)
         };
         loginLayout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
@@ -114,6 +119,24 @@ public partial class Form1 : Form
                 if (btnCheck.Enabled)
                     btnCheck.PerformClick();
             }
+        };
+
+        chkRememberPassword = new CheckBox
+        {
+            Text = "Remember password securely on this computer",
+            AutoSize = true,
+            Anchor = AnchorStyles.Left,
+            Margin = new Padding(0, 6, 12, 2)
+        };
+
+        chkRememberPassword.CheckedChanged += (_, _) =>
+        {
+            if (chkRememberPassword.Checked)
+                return;
+
+            DeleteSavedCredential();
+            appSettings.RememberPassword = false;
+            SaveSettings();
         };
 
         chkHeadless = new CheckBox
@@ -214,12 +237,32 @@ public partial class Form1 : Form
             Font = new Font("Consolas", 10)
         };
 
+        const string sourceUrl = "https://github.com/paul-greenfield-tg/BreatheHoursChecker";
+        var privacyNotice = new LinkLabel
+        {
+            Text = $"Your password is only sent to Breathe for sign-in and is never shared elsewhere. " +
+                   $"If remembered, it is stored securely in Windows Credential Manager. View source: {sourceUrl}",
+            AutoSize = true,
+            MaximumSize = new Size(900, 0),
+            Font = new Font(Font.FontFamily, 8.5F),
+            Margin = new Padding(0, 8, 0, 0),
+            LinkArea = new LinkArea(0, 0)
+        };
+
+        var sourceLinkStart = privacyNotice.Text.LastIndexOf(sourceUrl, StringComparison.Ordinal);
+        privacyNotice.LinkArea = new LinkArea(sourceLinkStart, sourceUrl.Length);
+        privacyNotice.LinkClicked += (_, _) => Process.Start(new ProcessStartInfo(sourceUrl)
+        {
+            UseShellExecute = true
+        });
+
         loginLayout.Controls.Add(lblEmail, 0, 0);
         loginLayout.Controls.Add(txtEmail, 1, 0);
         loginLayout.Controls.Add(lblPassword, 0, 1);
         loginLayout.Controls.Add(txtPassword, 1, 1);
-        loginLayout.Controls.Add(chkHeadless, 1, 2);
-        loginLayout.Controls.Add(btnCheck, 1, 3);
+        loginLayout.Controls.Add(chkRememberPassword, 1, 2);
+        loginLayout.Controls.Add(chkHeadless, 1, 3);
+        loginLayout.Controls.Add(btnCheck, 1, 4);
         loginLayout.SetColumnSpan(txtEmail, 2);
         loginLayout.SetColumnSpan(txtPassword, 2);
 
@@ -232,11 +275,17 @@ public partial class Form1 : Form
         mainLayout.Controls.Add(gridShifts, 0, 1);
         mainLayout.Controls.Add(calculationLayout, 0, 2);
         mainLayout.Controls.Add(txtOutput, 0, 3);
+        mainLayout.Controls.Add(privacyNotice, 0, 4);
         Controls.Add(mainLayout);
 
         LoadSettings();
 
         txtEmail.Text = appSettings.LastEmailAddress;
+        chkRememberPassword.Checked = appSettings.RememberPassword;
+
+        if (chkRememberPassword.Checked && !TryLoadSavedCredential())
+            chkRememberPassword.Checked = false;
+
         chkHeadless.Checked = true;
     }
 
@@ -250,16 +299,23 @@ public partial class Form1 : Form
             var email = txtEmail.Text.Trim();
             var password = txtPassword.Text;
 
-            appSettings.LastEmailAddress = email;
-            SaveSettings();
-
             if (string.IsNullOrWhiteSpace(email) || string.IsNullOrWhiteSpace(password))
             {
                 Log("Enter your email and password first.");
                 return;
             }
 
+            appSettings.LastEmailAddress = email;
+            appSettings.RememberPassword = chkRememberPassword.Checked;
+            SaveSettings();
+
+            if (!chkRememberPassword.Checked)
+                DeleteSavedCredential();
+
             var shifts = await ReadBreatheTimesheetAsync(email, password);
+
+            if (chkRememberPassword.Checked && !SaveCredential(email, password))
+                chkRememberPassword.Checked = false;
 
             currentShifts = shifts;
             PopulateShiftGrid(currentShifts);
@@ -862,6 +918,75 @@ public partial class Form1 : Form
         }
     }
 
+    private bool TryLoadSavedCredential()
+    {
+        try
+        {
+            using var credential = new Credential
+            {
+                Target = CredentialTarget,
+                Type = CredentialType.Generic
+            };
+
+            if (!credential.Load() || string.IsNullOrWhiteSpace(credential.Password))
+                return false;
+
+            if (!string.IsNullOrWhiteSpace(credential.Username))
+                txtEmail.Text = credential.Username;
+
+            txtPassword.Text = credential.Password;
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private bool SaveCredential(string email, string password)
+    {
+        try
+        {
+            using var credential = new Credential(email, password, CredentialTarget, CredentialType.Generic)
+            {
+                PersistanceType = PersistanceType.LocalComputer
+            };
+
+            if (!credential.Save())
+            {
+                Log("WARNING: Windows Credential Manager could not save the password.");
+
+                return false;
+            }
+
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Log($"WARNING: The password could not be saved securely: {ex.Message}");
+            return false;
+        }
+    }
+
+    private static void DeleteSavedCredential()
+    {
+        try
+        {
+            using var credential = new Credential
+            {
+                Target = CredentialTarget,
+                Type = CredentialType.Generic
+            };
+
+            if (credential.Exists())
+                credential.Delete();
+        }
+        catch
+        {
+            // A missing or inaccessible credential should not prevent the app running.
+        }
+    }
+
     private void PrefillTodayStartFromWeeklyAverage(List<TimesheetShift> shifts, DateTime today)
     {
         var weekStart = StartOfWeek(today, DayOfWeek.Monday);
@@ -970,5 +1095,6 @@ public partial class Form1 : Form
     private sealed class AppSettings
     {
         public string LastEmailAddress { get; set; } = "";
+        public bool RememberPassword { get; set; }
     }
 }
