@@ -312,6 +312,9 @@ public partial class Form1 : Form
             if (!chkRememberPassword.Checked)
                 DeleteSavedCredential();
 
+            if (!await EnsurePlaywrightChromiumInstalledAsync())
+                return;
+
             var shifts = await ReadBreatheTimesheetAsync(email, password);
 
             if (chkRememberPassword.Checked && !SaveCredential(email, password))
@@ -331,6 +334,74 @@ public partial class Form1 : Form
         finally
         {
             btnCheck.Enabled = true;
+        }
+    }
+
+    private async Task<bool> EnsurePlaywrightChromiumInstalledAsync()
+    {
+        try
+        {
+            using var playwright = await Playwright.CreateAsync();
+
+            if (File.Exists(playwright.Chromium.ExecutablePath))
+                return true;
+        }
+        catch (Exception ex)
+        {
+            Log($"Playwright browser check failed: {ex.Message}");
+        }
+
+        var permission = MessageBox.Show(
+            this,
+            "The Chromium browser component required by Playwright is missing or out of date.\n\n" +
+            "Would you like to download it now? It will be stored in your Windows user profile " +
+            "and may use several hundred MB of disk space.",
+            "Browser component required",
+            MessageBoxButtons.YesNo,
+            MessageBoxIcon.Information,
+            MessageBoxDefaultButton.Button1);
+
+        if (permission != System.Windows.Forms.DialogResult.Yes)
+        {
+            Log("Chromium download declined. The hours check cannot run without it.");
+            return false;
+        }
+
+        try
+        {
+            var userBrowsersPath = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "BreatheHoursChecker",
+                "pw-browsers");
+
+            Directory.CreateDirectory(userBrowsersPath);
+            Environment.SetEnvironmentVariable("PLAYWRIGHT_BROWSERS_PATH", userBrowsersPath);
+
+            Log("Downloading the Playwright Chromium browser component...");
+            var exitCode = await Task.Run(() =>
+                Microsoft.Playwright.Program.Main(new[] { "install", "chromium" }));
+
+            if (exitCode != 0)
+            {
+                Log($"Chromium installation failed with exit code {exitCode}. Check your internet connection and try again.");
+                return false;
+            }
+
+            using var playwright = await Playwright.CreateAsync();
+
+            if (!File.Exists(playwright.Chromium.ExecutablePath))
+            {
+                Log("Chromium installation finished, but the required executable could not be found.");
+                return false;
+            }
+
+            Log("Chromium installed successfully.");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Log($"Chromium installation failed: {ex.Message}");
+            return false;
         }
     }
 
