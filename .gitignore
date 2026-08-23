@@ -1,0 +1,13 @@
+# Visual Studio and .NET build output
+.vs/
+bin/
+obj/
+release/
+
+# User-specific project settings
+*.csproj.user
+*.user
+
+# Test and tooling output
+TestResults/
+playwright-report/
