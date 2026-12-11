@@ -9,6 +9,7 @@ $projectPath = Join-Path $projectRoot "BreatheHoursChecker.csproj"
 $artifactsPath = Join-Path $projectRoot "artifacts"
 $publishPath = Join-Path $artifactsPath "publish"
 $installerOutputPath = Join-Path $artifactsPath "installer"
+$portableOutputPath = Join-Path $artifactsPath "portable"
 $installerScript = Join-Path $projectRoot "installer\BreatheHoursChecker.iss"
 
 [xml]$project = Get-Content -LiteralPath $projectPath
@@ -28,7 +29,7 @@ if (Test-Path -LiteralPath $artifactsPath) {
     Remove-Item -LiteralPath $artifactsPath -Recurse -Force
 }
 
-New-Item -ItemType Directory -Path $publishPath, $installerOutputPath -Force | Out-Null
+New-Item -ItemType Directory -Path $publishPath, $installerOutputPath, $portableOutputPath -Force | Out-Null
 
 dotnet publish $projectPath `
     --configuration $Configuration `
@@ -73,4 +74,29 @@ if (-not (Test-Path -LiteralPath $installerPath)) {
     throw "The installer compiler completed but the expected setup file was not found."
 }
 
+dotnet publish $projectPath `
+    --configuration $Configuration `
+    --runtime win-x64 `
+    --self-contained true `
+    -p:PublishSingleFile=true `
+    -p:IncludeNativeLibrariesForSelfExtract=true `
+    -p:IncludeAllContentForSelfExtract=true `
+    -p:EnableCompressionInSingleFile=true `
+    -p:DebugType=None `
+    -p:DebugSymbols=false `
+    --output $portableOutputPath
+
+if ($LASTEXITCODE -ne 0) {
+    throw "The portable single-file application publish failed."
+}
+
+$publishedPortablePath = Join-Path $portableOutputPath "BreatheHoursChecker.exe"
+$portablePath = Join-Path $portableOutputPath "BreatheHoursChecker-Portable-$appVersion.exe"
+if (-not (Test-Path -LiteralPath $publishedPortablePath)) {
+    throw "The single-file publish completed but the expected executable was not found."
+}
+
+Move-Item -LiteralPath $publishedPortablePath -Destination $portablePath
+
 Write-Host "Installer created: $installerPath"
+Write-Host "Portable executable created: $portablePath"

@@ -12,6 +12,11 @@ public partial class Form1 : Form
     private const string LoginUrl = "https://hr.breathehr.com/login";
     private const string TimesheetUrl = "https://rota.breathehr.com/app/employee-dashboard/my-timesheet";
     private const string CredentialTarget = "BreatheHoursChecker.BreatheHR";
+    private const string CreditRecorded = "Recorded";
+    private const string CreditNotCounted = "Not counted";
+    private const string CreditNormalDay = "Normal day (7h 30m)";
+    private const string CreditCustom = "Custom";
+    private const string CreditTodayEstimate = "Today's estimate";
     private static readonly TimeSpan AssumedPendingDay = TimeSpan.FromHours(7.5);
     private static readonly TimeSpan LunchBreak = TimeSpan.FromMinutes(30);
 
@@ -27,6 +32,7 @@ public partial class Form1 : Form
     private Button btnRecalculate = null!;
 
     private List<TimesheetShift> currentShifts = new();
+    private bool isPopulatingShiftGrid;
 
     private readonly string settingsPath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
@@ -169,12 +175,62 @@ public partial class Form1 : Form
             RowHeadersVisible = false
         };
 
-        gridShifts.Columns.Add("Date", "Date");
+        gridShifts.Columns.Add(new DataGridViewTextBoxColumn
+        {
+            Name = "Date",
+            HeaderText = "Date",
+            ReadOnly = true
+        });
         gridShifts.Columns.Add("Start", "Start");
         gridShifts.Columns.Add("End", "End");
-        gridShifts.Columns.Add("Status", "Status");
+        gridShifts.Columns.Add(new DataGridViewTextBoxColumn
+        {
+            Name = "Status",
+            HeaderText = "Status",
+            ReadOnly = true
+        });
+
+        var creditModeColumn = new DataGridViewComboBoxColumn
+        {
+            Name = "CreditMode",
+            HeaderText = "Count missing day as",
+            FlatStyle = FlatStyle.Flat
+        };
+        creditModeColumn.Items.AddRange(
+            CreditRecorded,
+            CreditNotCounted,
+            CreditNormalDay,
+            CreditCustom,
+            CreditTodayEstimate);
+        gridShifts.Columns.Add(creditModeColumn);
+        gridShifts.Columns.Add(new DataGridViewTextBoxColumn
+        {
+            Name = "CreditedHours",
+            HeaderText = "Credited hours"
+        });
+
+        gridShifts.CurrentCellDirtyStateChanged += (_, _) =>
+        {
+            if (gridShifts.IsCurrentCellDirty &&
+                gridShifts.CurrentCell?.OwningColumn?.Name == "CreditMode")
+            {
+                gridShifts.CommitEdit(DataGridViewDataErrorContexts.Commit);
+            }
+        };
+
+        gridShifts.CellValueChanged += (_, e) =>
+        {
+            if (isPopulatingShiftGrid || e.RowIndex < 0)
+                return;
+
+            if (gridShifts.Columns[e.ColumnIndex].Name == "CreditMode")
+                UpdateMissingDayCreditControls(gridShifts.Rows[e.RowIndex]);
+
+            RecalculateFromInputs();
+        };
 
         gridShifts.CellEndEdit += (_, _) => RecalculateFromInputs();
+        gridShifts.DataError += (_, e) => e.ThrowException = false;
 
         var calculationLayout = new TableLayoutPanel
         {
@@ -896,21 +952,112 @@ public partial class Form1 : Form
 
     private void PopulateShiftGrid(List<TimesheetShift> shifts)
     {
-        gridShifts.Rows.Clear();
+        isPopulatingShiftGrid = true;
 
-        var weekStart = StartOfWeek(DateTime.Today, DayOfWeek.Monday);
-        var weekEnd = weekStart.AddDays(4);
-
-        foreach (var shift in shifts
-            .Where(x => x.Date.Date >= weekStart && x.Date.Date <= weekEnd)
-            .OrderBy(x => x.Date))
+        try
         {
-            gridShifts.Rows.Add(
-                shift.Date.ToString("ddd dd/MM/yyyy"),
-                shift.Start.ToString(@"hh\:mm"),
-                shift.End.ToString(@"hh\:mm"),
-                shift.Status
-            );
+            gridShifts.Rows.Clear();
+
+            var weekStart = StartOfWeek(DateTime.Today, DayOfWeek.Monday);
+            var weekEnd = weekStart.AddDays(4);
+            var weekShifts = shifts
+                .Where(x => x.Date.Date >= weekStart && x.Date.Date <= weekEnd)
+                .OrderBy(x => x.Date)
+                .ToList();
+
+            for (var date = weekStart; date <= weekEnd; date = date.AddDays(1))
+            {
+                var dayShifts = weekShifts
+                    .Where(x => x.Date.Date == date.Date)
+                    .ToList();
+
+                if (dayShifts.Count == 0)
+                {
+                    var isToday = date.Date == DateTime.Today;
+                    var rowIndex = gridShifts.Rows.Add(
+                        date.ToString("ddd dd/MM/yyyy"),
+                        isToday ? timeTodayStart.Value.ToString("HH:mm") : "",
+                        "",
+                        isToday ? "Today's calculated finish" : "Missing from Breathe",
+                        isToday ? CreditTodayEstimate : CreditNotCounted,
+                        "");
+                    var row = gridShifts.Rows[rowIndex];
+                    row.Cells["Start"].ReadOnly = true;
+                    row.Cells["End"].ReadOnly = true;
+                    row.Cells["CreditedHours"].ReadOnly = true;
+                    row.DefaultCellStyle.BackColor = isToday ? Color.AliceBlue : Color.LemonChiffon;
+
+                    if (isToday)
+                        SetFixedCreditModeCell(row, CreditTodayEstimate);
+
+                    continue;
+                }
+
+                foreach (var shift in dayShifts)
+                {
+                    var rowIndex = gridShifts.Rows.Add(
+                        shift.Date.ToString("ddd dd/MM/yyyy"),
+                        shift.Start.ToString(@"hh\:mm"),
+                        shift.End.ToString(@"hh\:mm"),
+                        shift.Status,
+                        CreditRecorded,
+                        FormatDuration(shift.Duration));
+                    var row = gridShifts.Rows[rowIndex];
+                    SetFixedCreditModeCell(row, CreditRecorded);
+                    row.Cells["CreditedHours"].ReadOnly = true;
+
+                    if (shift.Date.Date == DateTime.Today)
+                    {
+                        row.Cells["Start"].ReadOnly = true;
+                        row.Cells["End"].ReadOnly = true;
+                        SetFixedCreditModeCell(row, CreditTodayEstimate);
+                        row.Cells["Status"].Value = "Today's calculated finish";
+                        row.DefaultCellStyle.BackColor = Color.AliceBlue;
+                    }
+                }
+            }
+        }
+        finally
+        {
+            isPopulatingShiftGrid = false;
+        }
+    }
+
+    private void SetFixedCreditModeCell(DataGridViewRow row, string value)
+    {
+        var columnIndex = gridShifts.Columns["CreditMode"]?.Index ??
+            throw new InvalidOperationException("The credit mode column has not been created.");
+        row.Cells[columnIndex] = new DataGridViewTextBoxCell
+        {
+            Value = value
+        };
+        row.Cells[columnIndex].ReadOnly = true;
+    }
+
+    private void UpdateMissingDayCreditControls(DataGridViewRow row)
+    {
+        var creditMode = row.Cells["CreditMode"].Value?.ToString() ?? CreditNotCounted;
+        var hoursCell = row.Cells["CreditedHours"];
+
+        switch (creditMode)
+        {
+            case CreditNormalDay:
+                hoursCell.Value = FormatDuration(AssumedPendingDay);
+                hoursCell.ReadOnly = true;
+                break;
+
+            case CreditCustom:
+                if (string.IsNullOrWhiteSpace(hoursCell.Value?.ToString()))
+                    hoursCell.Value = FormatDuration(AssumedPendingDay);
+
+                hoursCell.ReadOnly = false;
+                break;
+
+            default:
+                hoursCell.Value = "";
+                hoursCell.ReadOnly = true;
+                hoursCell.ErrorText = "";
+                break;
         }
     }
 
@@ -1026,18 +1173,50 @@ public partial class Form1 : Form
         var today = DateTime.Today;
 
         var workedMinutes = 0;
+        var creditedMissingDays = new List<string>();
+        var invalidCustomDays = new List<string>();
 
         foreach (DataGridViewRow row in gridShifts.Rows)
         {
             var dateText = row.Cells["Date"].Value?.ToString() ?? "";
-            var startText = row.Cells["Start"].Value?.ToString() ?? "";
-            var endText = row.Cells["End"].Value?.ToString() ?? "";
 
             if (!DateTime.TryParse(dateText, out var date))
                 continue;
 
             if (date.Date >= today.Date)
                 continue;
+
+            var creditMode = row.Cells["CreditMode"].Value?.ToString() ?? CreditRecorded;
+
+            if (creditMode == CreditNormalDay)
+            {
+                workedMinutes += (int)AssumedPendingDay.TotalMinutes;
+                creditedMissingDays.Add($"{date:ddd dd/MM}: {FormatDuration(AssumedPendingDay)} (normal day)");
+                continue;
+            }
+
+            if (creditMode == CreditCustom)
+            {
+                var customHoursText = row.Cells["CreditedHours"].Value?.ToString() ?? "";
+
+                if (!TryParseCreditedHours(customHoursText, out var customMinutes))
+                {
+                    row.Cells["CreditedHours"].ErrorText = "Enter hours as 7:30, 7h 30m, or 7.5.";
+                    invalidCustomDays.Add(date.ToString("ddd dd/MM"));
+                    continue;
+                }
+
+                row.Cells["CreditedHours"].ErrorText = "";
+                workedMinutes += customMinutes;
+                creditedMissingDays.Add($"{date:ddd dd/MM}: {FormatDuration(TimeSpan.FromMinutes(customMinutes))} (custom)");
+                continue;
+            }
+
+            if (creditMode == CreditNotCounted)
+                continue;
+
+            var startText = row.Cells["Start"].Value?.ToString() ?? "";
+            var endText = row.Cells["End"].Value?.ToString() ?? "";
 
             if (!TimeSpan.TryParse(startText, out var start))
                 continue;
@@ -1065,6 +1244,21 @@ public partial class Form1 : Form
         Log($"Worked before today: {FormatDuration(TimeSpan.FromMinutes(workedMinutes))}");
         Log($"Weekly target:       {FormatDuration(TimeSpan.FromMinutes(targetWeekMinutes))}");
         Log($"Remaining today:     {FormatDuration(TimeSpan.FromMinutes(Math.Max(0, remainingMinutes)))}");
+
+        if (creditedMissingDays.Count > 0)
+        {
+            Log("");
+            Log("Credited missing days:");
+            foreach (var creditedDay in creditedMissingDays)
+                Log($"  {creditedDay}");
+        }
+
+        if (invalidCustomDays.Count > 0)
+        {
+            Log("");
+            Log($"WARNING: Enter valid custom hours for {string.Join(", ", invalidCustomDays)}.");
+        }
+
         Log("");
 
         var todayStart = timeTodayStart.Value.TimeOfDay;
@@ -1074,6 +1268,7 @@ public partial class Form1 : Form
         // minutes too early.
         var finish = todayStart.Add(TimeSpan.FromMinutes(remainingMinutes)).Add(LunchBreak);
 
+        UpdateTodayProjectionRow(today, todayStart, finish, remainingMinutes);
         lblSuggestedEnd.Text = $"Suggested finish: {finish:hh\\:mm}";
 
         Log($"Today's start:       {todayStart:hh\\:mm}");
@@ -1093,6 +1288,74 @@ public partial class Form1 : Form
         {
             Log("You need to work a normal 7h 30m day.");
         }
+    }
+
+    private void UpdateTodayProjectionRow(
+        DateTime today,
+        TimeSpan start,
+        TimeSpan finish,
+        int requiredWorkingMinutes)
+    {
+        var wasPopulating = isPopulatingShiftGrid;
+        isPopulatingShiftGrid = true;
+
+        try
+        {
+            foreach (DataGridViewRow row in gridShifts.Rows)
+            {
+                var dateText = row.Cells["Date"].Value?.ToString() ?? "";
+                if (!DateTime.TryParse(dateText, out var rowDate) || rowDate.Date != today.Date)
+                    continue;
+
+                row.Cells["Start"].Value = start.ToString(@"hh\:mm");
+                row.Cells["End"].Value = finish.ToString(@"hh\:mm");
+                row.Cells["Status"].Value = "Today's calculated finish";
+                SetFixedCreditModeCell(row, CreditTodayEstimate);
+                row.Cells["CreditedHours"].Value = FormatDuration(
+                    TimeSpan.FromMinutes(Math.Max(0, requiredWorkingMinutes)));
+                row.Cells["Start"].ReadOnly = true;
+                row.Cells["End"].ReadOnly = true;
+                row.Cells["CreditedHours"].ReadOnly = true;
+                row.DefaultCellStyle.BackColor = Color.AliceBlue;
+                break;
+            }
+        }
+        finally
+        {
+            isPopulatingShiftGrid = wasPopulating;
+        }
+    }
+
+    private static bool TryParseCreditedHours(string text, out int minutes)
+    {
+        minutes = 0;
+        text = CleanText(text);
+
+        var clockMatch = Regex.Match(text, @"^(?<hours>\d{1,2}):(?<minutes>[0-5]\d)$");
+        if (clockMatch.Success)
+        {
+            minutes = (int.Parse(clockMatch.Groups["hours"].Value) * 60) +
+                int.Parse(clockMatch.Groups["minutes"].Value);
+            return minutes <= 24 * 60;
+        }
+
+        if (TryParseDuration(text, out var duration) && duration.TotalMinutes <= 24 * 60)
+        {
+            minutes = (int)Math.Round(duration.TotalMinutes);
+            return true;
+        }
+
+        if (decimal.TryParse(text, NumberStyles.Number, CultureInfo.CurrentCulture, out var decimalHours) ||
+            decimal.TryParse(text, NumberStyles.Number, CultureInfo.InvariantCulture, out decimalHours))
+        {
+            if (decimalHours is >= 0 and <= 24)
+            {
+                minutes = (int)Math.Round(decimalHours * 60, MidpointRounding.AwayFromZero);
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private sealed class TimesheetShift
